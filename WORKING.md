@@ -20,8 +20,8 @@
 |Campo                     |Valor                                                                                    |
 |--------------------------|-----------------------------------------------------------------------------------------|
 |**Fase corrente**         |Fase 10 (infra). Código já em Postgres + RLS; falta criar Supabase/Resend/Vercel.        |
-|**Última acção concluída**|Prisma → Postgres, migration inicial + RLS deny-all, 29 testes verdes contra Postgres.   |
-|**Próxima acção**         |Trocar sign-in dev por Supabase Auth (magic link); aplicar migrations no Supabase real.  |
+|**Última acção concluída**|Postgres + RLS deny-all + Supabase Auth (magic link). 41 testes verdes.                  |
+|**Próxima acção**         |Criar Supabase real, aplicar migrations, configurar templates de email, deploy Vercel.  |
 |**Bloqueado em**          |Projecto Supabase, domínio + Resend, projecto Vercel (criação manual pelo humano).       |
 |**Última actualização**   |2026-12-19                                                                               |
 
@@ -319,6 +319,18 @@ Formato:
 **Razão:** Funciona igual em Postgres, zero alterações ao código; migrar para enums nativos é uma migration futura se trouxer valor.
 **Alternativas consideradas:** Enums Prisma nativos — adiado (mexe em tipos em todo o código).
 
+### 2026-12-19 — Supabase Auth com magic link via `token_hash`
+
+**Decisão:** Login por magic link do Supabase; o link aponta para `/auth/confirm?token_hash=…` (template de email editado no dashboard). O `User` da app é ligado ao utilizador do Supabase pelo email e criado na primeira entrada. O sign-in de dev só funciona com `DEV_AUTH_USER` **e** `NODE_ENV !== "production"`.
+**Razão:** O fluxo `token_hash` funciona com o link aberto noutro dispositivo (pedido no portátil, aberto no telemóvel); o PKCE por omissão não. Ligar por email evita uma coluna nova no schema. Antes, o sign-in de dev estava activo em qualquer ambiente — num deploy público qualquer pessoa entraria como qualquer email.
+**Alternativas consideradas:** Guardar o `auth.users.id` no `User` — desnecessário enquanto o email for o identificador; PKCE com template por omissão — falha entre dispositivos (continua suportado como fallback).
+
+### 2026-12-19 — Aceitar convite exige sessão com o email do convite
+
+**Decisão:** `/accept-invite/[token]` pede login (magic link) e só aceita se o email da sessão for o do convite.
+**Razão:** Antes, quem tivesse o link ficava logo com sessão como esse email, sem provar que o controla.
+**Alternativas consideradas:** Tratar o link do convite como prova de posse do email — descartado (links reencaminhados/partilhados).
+
 ## ❓ Open questions
 
 Colocar aqui questões em aberto que precisam de resposta do humano antes de avançar. Apagar quando resolvidas (mover para Decision log).
@@ -505,3 +517,20 @@ Cada sessão de Claude Code adiciona uma entrada aqui no fim. Formato:
 **Próxima sessão:**
 - Supabase Auth: `@supabase/ssr`, magic link, ligar `User` ao utilizador do Supabase por email; manter sign-in dev só com `DEV_AUTH_USER`.
 - Quando o projecto Supabase existir: `pnpm prisma migrate deploy` e confirmar no Security Advisor que não há tabelas sem RLS.
+
+### 2026-12-19 — Sessão 2 (cont.) — Supabase Auth
+
+**Feito:**
+- `@supabase/ssr` + `@supabase/supabase-js`. `lib/supabase/server.ts` (só Auth), `lib/auth/mode.ts` (`isDevAuth`, `safeNext`, `supabaseConfig`).
+- `getSession()` mantém a interface: Supabase em produção, cookie dev só com `isDevAuth()`. `setSession` → `setDevSession`, que recusa fora de dev.
+- Middleware refresca a sessão Supabase e redirecciona para `/sign-in?next=…`.
+- `/sign-in` com magic link (ou formulário dev); `/auth/confirm` aceita `token_hash` e `code`.
+- `/accept-invite/[token]` exige sessão com o email do convite.
+- `tests/auth-mode.test.ts` (12 testes). Total 41/41. Smoke test no browser: login dev → criar condomínio → convidar → email errado bloqueado → aceitar. Confirmado que `next start` com `DEV_AUTH_USER=1` não mostra o login dev e ignora o cookie dev.
+- `tmp/` (log de emails em dev) adicionado ao `.gitignore`.
+
+**Não feito:**
+- Teste do magic link real (precisa do projecto Supabase).
+
+**Próxima sessão:**
+- Com o Supabase criado: `prisma migrate deploy`, templates Magic Link + Confirm signup (ver README), SMTP via Resend, variáveis na Vercel, e testar o magic link de ponta a ponta.

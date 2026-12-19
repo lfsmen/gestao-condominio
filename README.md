@@ -30,8 +30,9 @@ pnpm db:seed                     # opcional: cria condomínio de exemplo
 pnpm dev                         # http://localhost:3000
 ```
 
-Em desenvolvimento o sign-in é simplificado (basta indicar email + nome — não envia magic link).
-Em produção a recomendação é trocar `lib/auth/session.ts` por Supabase Auth (magic link).
+Com `DEV_AUTH_USER=1` o sign-in é simplificado (basta indicar email + nome — não envia magic link).
+Este modo **só funciona fora de produção** (`NODE_ENV !== "production"`); em `next start` e na Vercel
+o login é sempre por magic link do Supabase Auth.
 
 ## Comandos
 
@@ -100,7 +101,8 @@ components/
 lib/
   constants.ts     → constantes tipadas para estados/modos (colunas String)
   db/              → Prisma singleton
-  auth/            → session, invite (token sha256)
+  auth/            → session (Supabase Auth / dev), mode (isDevAuth, safeNext), invite (token sha256)
+  supabase/        → cliente Supabase server-side (só Auth; dados vão pelo Prisma)
   tenancy/         → getMembership, isAdmin
   quotas/          → geracao (cron), minhas-contas
   grandes-despesas/→ calculo, workflow (criar/aprovar/anular/reembolso), reembolsos
@@ -139,9 +141,30 @@ tests/
 3. Configurar `vercel.json` (já incluído — cron dia 1 às 05:00 UTC).
 4. Deploy a Vercel.
 
+### Supabase Auth (magic link)
+
+No dashboard do Supabase:
+
+1. **Authentication → URL Configuration**: *Site URL* = `NEXT_PUBLIC_APP_URL`; em *Redirect URLs*
+   adicionar `https://<domínio>/**` (e `http://localhost:3000/**` para testar localmente).
+2. **Authentication → Email Templates**: nos templates **Magic Link** e **Confirm signup**, trocar o
+   link por:
+
+   ```html
+   <a href="{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email">Entrar</a>
+   ```
+
+   Assim o link funciona mesmo que seja aberto noutro dispositivo. Com o template por omissão
+   também funciona, mas só no mesmo browser onde o link foi pedido.
+3. (Recomendado) **Authentication → SMTP Settings**: usar o Resend como SMTP, para os emails de login
+   saírem do mesmo domínio e sem o limite de envio do SMTP de teste do Supabase.
+
+O `User` da app é ligado ao utilizador do Supabase pelo email e criado na primeira entrada.
+Para aceitar um convite é preciso entrar com o email para onde o convite foi enviado.
+
 ## Tests
 
-`pnpm test` corre 29 testes contra Postgres (`TEST_DATABASE_URL`, default
+`pnpm test` corre 41 testes contra Postgres (`TEST_DATABASE_URL`, default
 `postgresql://postgres:postgres@localhost:5432/gc_test`):
 
 - Cálculo de rateio (igual / permilagem) — sem perda de cêntimos.
@@ -151,5 +174,6 @@ tests/
 - Marcar reembolso como tratado + bloqueio de reverter se há tratados.
 - UI adaptativa de minhas contas — 0/1/≥2 extras.
 - RLS — todas as tabelas com RLS, `anon`/`authenticated` sem leitura nem escrita.
+- Auth — redirect pós-login só para caminhos internos; sign-in de dev nunca activo em produção.
 
 Cobre AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-18..21, AC-22..25.

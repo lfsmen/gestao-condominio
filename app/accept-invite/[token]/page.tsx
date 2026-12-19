@@ -3,11 +3,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { recordAudit } from "@/lib/audit";
-import { consumirConvite } from "@/lib/auth/invite";
-import { hashToken } from "@/lib/auth/invite";
-import { getSession, setSession } from "@/lib/auth/session";
+import { consumirConvite, hashToken } from "@/lib/auth/invite";
+import { getSession, requireSession } from "@/lib/auth/session";
 import { AuditAction } from "@/lib/constants";
 import { prisma } from "@/lib/db";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 export default async function AcceptInvitePage({
@@ -65,26 +65,71 @@ export default async function AcceptInvitePage({
     );
   }
 
+  const session = await getSession();
+
+  if (!session) {
+    return (
+      <main className="mx-auto max-w-md p-6 mt-16">
+        <Card>
+          <CardHeader>
+            <CardTitle>Aceitar convite</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm">
+              Foi convidado para o condomínio <b>{convite.condominio.nome}</b>. Para aceitar, entre
+              com o email <b>{convite.email}</b>.
+            </p>
+            <Button asChild className="w-full">
+              <Link href={`/sign-in?next=${encodeURIComponent(`/accept-invite/${token}`)}`}>
+                Entrar para aceitar
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (session.email.toLowerCase() !== convite.email.toLowerCase()) {
+    return (
+      <main className="mx-auto max-w-md p-6 mt-16">
+        <Card>
+          <CardHeader>
+            <CardTitle>Email diferente</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm">
+              Este convite foi enviado para <b>{convite.email}</b>, mas entrou como{" "}
+              <b>{session.email}</b>. Saia e entre com o email do convite.
+            </p>
+            <form action="/api/sign-out" method="post">
+              <Button type="submit" variant="outline" className="w-full">
+                Sair
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
   async function aceitar(formData: FormData) {
     "use server";
     const nome = String(formData.get("nome") ?? "").trim();
     if (!nome) throw new Error("Nome obrigatório");
 
-    const { user, membership } = await consumirConvite(token, {
-      email: convite!.email,
-      nome,
-    });
+    // Revalidar a sessão dentro da action: não confiar no estado do render.
+    const s = await requireSession();
+    const { user, membership } = await consumirConvite(token, { email: s.email, nome });
+    await prisma.user.update({ where: { id: user.id }, data: { nome } });
     await recordAudit({
       condominioId: membership.condominioId,
       membershipId: membership.id,
       action: AuditAction.CONVITE_ACEITE,
       payload: { email: user.email },
     });
-    await setSession(user.id);
     redirect(`/${membership.condominioId}/dashboard`);
   }
-
-  const session = await getSession();
 
   return (
     <main className="mx-auto max-w-md p-6 mt-16">
@@ -98,8 +143,8 @@ export default async function AcceptInvitePage({
           </p>
           <form action={aceitar} className="space-y-4">
             <div className="space-y-2">
-              <Label>Email (do convite)</Label>
-              <Input value={convite.email} disabled readOnly />
+              <Label>Email</Label>
+              <Input value={session.email} disabled readOnly />
             </div>
             <div className="space-y-2">
               <Label htmlFor="nome">Seu nome</Label>
@@ -107,12 +152,12 @@ export default async function AcceptInvitePage({
                 id="nome"
                 name="nome"
                 required
-                defaultValue={session?.nome}
+                defaultValue={session.nome}
                 placeholder="Nome completo"
               />
             </div>
             <Button type="submit" className="w-full">
-              Aceitar e entrar
+              Aceitar convite
             </Button>
           </form>
         </CardContent>
