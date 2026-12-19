@@ -493,6 +493,7 @@ Cada sessão de Claude Code adiciona uma entrada aqui no fim. Formato:
 - Testes passam a correr contra Postgres: `tests/setup.ts` cria um schema isolado por ficheiro com `prisma migrate deploy` e apaga-o no fim. Corrigiu os 11 testes de workflow que estavam a falhar (o `DATABASE_URL` era definido depois de o singleton Prisma ser criado).
 - Novo `tests/rls.test.ts` (7 testes). Total: 29/29 verdes. Build, tsc e biome OK.
 - README e `.env.example` actualizados (pooler 6543 vs directa 5432).
+- Build na Vercel falhava (primeiro deploy do projecto): a Vercel instala com pnpm 10, que não corre o postinstall do `@prisma/client`. O script `build` passa a ser `prisma generate && next build`.
 
 **Não feito:**
 - Supabase Auth (magic link) em vez do sign-in dev.
