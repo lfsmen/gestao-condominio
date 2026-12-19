@@ -1,7 +1,3 @@
-import { execSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -26,21 +22,10 @@ import {
 import { gerarQuotasMensais } from "@/lib/quotas/geracao";
 import { getMinhasContas } from "@/lib/quotas/minhas-contas";
 
-// Cada test file usa uma DB SQLite temporária isolada.
-const tmpDir = mkdtempSync(path.join(os.tmpdir(), "gc-test-"));
-const dbPath = path.join(tmpDir, "test.db");
-process.env.DATABASE_URL = `file:${dbPath}`;
-process.env.DIRECT_URL = `file:${dbPath}`;
-
+// A BD de teste (schema Postgres isolado) é preparada em tests/setup.ts.
 let prisma: PrismaClient;
 
 beforeAll(async () => {
-  // Aplica o schema directamente (sem migrations).
-  execSync("pnpm prisma db push --skip-generate", {
-    env: { ...process.env, DATABASE_URL: `file:${dbPath}`, DIRECT_URL: `file:${dbPath}` },
-    stdio: "inherit",
-  });
-  // Reimporta o singleton de prisma com a env correcta.
   const mod = await import("@/lib/db");
   prisma = mod.prisma;
 });

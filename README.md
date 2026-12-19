@@ -8,11 +8,11 @@ Implementa SPEC v2.1 (ver `SPEC.md`).
 ## Stack
 
 - **Framework:** Next.js 15 (App Router) + React 19 + TypeScript
-- **DB:** Postgres (Supabase) em produção · SQLite local em dev
+- **DB:** Postgres — Supabase em produção, Postgres local em dev/testes
 - **ORM:** Prisma 5
 - **UI:** Tailwind + shadcn-style components
 - **Validação:** Zod
-- **Tests:** Vitest (unit + integration contra SQLite real)
+- **Tests:** Vitest (unit + integration contra Postgres real)
 - **Lint/Format:** Biome
 
 ## Setup
@@ -20,10 +20,11 @@ Implementa SPEC v2.1 (ver `SPEC.md`).
 ```bash
 pnpm install
 cp .env.example .env.local
-# Editar .env.local — em dev podes deixar SQLite + DEV_AUTH_USER
+# Editar .env.local — DATABASE_URL/DIRECT_URL para um Postgres local + DEV_AUTH_USER
 
+createdb gc_dev                  # e, para os testes: createdb gc_test
 pnpm prisma generate
-pnpm prisma migrate dev          # cria a base SQLite local
+pnpm prisma migrate dev          # aplica as migrations ao Postgres local
 pnpm db:seed                     # opcional: cria condomínio de exemplo
 
 pnpm dev                         # http://localhost:3000
@@ -97,7 +98,7 @@ components/
   ui/              → shadcn-style primitives
   domain/          → QuotaCard, DerramaBreakdownModal, ReembolsoTracker, DerramaPreview
 lib/
-  constants.ts     → enums tipados (substituem enums Prisma por compat. SQLite)
+  constants.ts     → constantes tipadas para estados/modos (colunas String)
   db/              → Prisma singleton
   auth/            → session, invite (token sha256)
   tenancy/         → getMembership, isAdmin
@@ -112,15 +113,20 @@ prisma/
 tests/
   calculo.test.ts  → cálculo de imputação (rateio igual / permilagem) + prestações
   workflow.test.ts → cron, aprovação, anulação, reembolsos, UI adaptativa (AC-9..25)
+  rls.test.ts      → RLS: Data API do Supabase (anon/authenticated) bloqueada
+  setup.ts         → cada ficheiro de teste corre num schema Postgres isolado
 ```
 
 ## Notas de implementação
 
 - **Money em cents (Int).** Sem floats em valores monetários.
 - **Multi-tenant via `condominioId` em todas as queries.** Helper `getMembership(userId, condominioId)`
-  bloqueia cross-tenant. Em produção: adicionar RLS no Supabase nas tabelas com `condominioId`.
-- **Enums Prisma → strings.** Em SQLite os enums não são suportados — usamos `String` no schema e
-  constantes tipadas em `lib/constants.ts`. Para Postgres é trivial migrar para enums nativos.
+  bloqueia cross-tenant.
+- **RLS deny-all.** A app só acede à BD via Prisma (role dono das tabelas, não afectado por RLS).
+  A migration `rls_bloquear_data_api` liga RLS sem políticas em todas as tabelas e revoga
+  privilégios a `anon`/`authenticated`: a Data API do Supabase não devolve nada. Tabelas novas
+  têm de ter RLS ligado — `tests/rls.test.ts` falha se alguma não tiver.
+- **Estados como strings.** Colunas `String` com constantes tipadas em `lib/constants.ts`.
 - **Sem proporcionalidade na entrada/saída a meio do mês (v2.1).** Quota é sempre o valor mensal
   cheio. Acerto entre comprador/vendedor é fora da app.
 - **Reembolsos pós-anulação são tracking apenas (v2.1).** A app não processa pagamentos.
@@ -128,14 +134,15 @@ tests/
 ## Deploy
 
 1. Criar projecto Supabase, copiar URLs/keys para `.env`.
-2. Mudar provider em `prisma/schema.prisma` para `postgresql`, correr `pnpm prisma migrate deploy`.
+   `DATABASE_URL` = pooler (porta 6543, `?pgbouncer=true`); `DIRECT_URL` = ligação directa (5432).
+2. `pnpm prisma migrate deploy` (cria as tabelas e liga o RLS).
 3. Configurar `vercel.json` (já incluído — cron dia 1 às 05:00 UTC).
 4. Deploy a Vercel.
-5. Configurar RLS no Supabase para todas as tabelas com `condominioId`.
 
 ## Tests
 
-`pnpm test` corre 22 testes:
+`pnpm test` corre 29 testes contra Postgres (`TEST_DATABASE_URL`, default
+`postgresql://postgres:postgres@localhost:5432/gc_test`):
 
 - Cálculo de rateio (igual / permilagem) — sem perda de cêntimos.
 - Geração mensal de quotas — idempotência, sem proporcionalidade.
@@ -143,5 +150,6 @@ tests/
 - Anulação — separação correcta entre PENDENTES / APLICADAS, criação de reembolsos.
 - Marcar reembolso como tratado + bloqueio de reverter se há tratados.
 - UI adaptativa de minhas contas — 0/1/≥2 extras.
+- RLS — todas as tabelas com RLS, `anon`/`authenticated` sem leitura nem escrita.
 
 Cobre AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-18..21, AC-22..25.
