@@ -19,11 +19,11 @@
 
 |Campo                     |Valor                                                                                    |
 |--------------------------|-----------------------------------------------------------------------------------------|
-|**Fase corrente**         |Fase 5 (P0 fechado funcionalmente). Falta validação humana + deploy real.                |
-|**Última acção concluída**|Build + 22 testes verdes + biome check OK.                                               |
-|**Próxima acção**         |Setup Supabase real, RLS, deploy Vercel, smoke test em produção.                         |
-|**Bloqueado em**          |(nada — falta apenas infra externa)                                                      |
-|**Última actualização**   |2026-04-25                                                                               |
+|**Fase corrente**         |Fase 10 (infra). Código já em Postgres + RLS; falta criar Supabase/Resend/Vercel.        |
+|**Última acção concluída**|Postgres + RLS deny-all + Supabase Auth (magic link). 41 testes verdes.                  |
+|**Próxima acção**         |Criar Supabase real, aplicar migrations, configurar templates de email, deploy Vercel.  |
+|**Bloqueado em**          |Projecto Supabase, domínio + Resend, projecto Vercel (criação manual pelo humano).       |
+|**Última actualização**   |2026-12-19                                                                               |
 
 -----
 
@@ -301,6 +301,36 @@ Formato:
 
 -----
 
+### 2026-12-19 — Postgres em dev/testes, migration inicial refeita
+
+**Decisão:** Provider Prisma passa a `postgresql` também em dev e testes. A migration inicial SQLite (`20260425084730_initial`) foi apagada e substituída por uma migration inicial Postgres.
+**Razão:** O Prisma não aceita migrations de providers diferentes no mesmo histórico, e a migration SQLite nunca foi aplicada a nenhuma BD real — por isso não viola a regra "migrations são imutáveis". Testar contra o mesmo motor que produção apanha diferenças SQLite/Postgres.
+**Alternativas consideradas:** Dois schemas (SQLite dev / Postgres prod) — descartado por duplicação e drift.
+
+### 2026-12-19 — RLS deny-all (sem políticas por condomínio)
+
+**Decisão:** RLS ligado em todas as tabelas sem políticas, e privilégios revogados a `anon`/`authenticated`. O isolamento entre condomínios continua no código (`lib/tenancy`).
+**Razão:** A app só acede à BD via Prisma como dono das tabelas (não afectado por RLS); ninguém usa a Data API do Supabase. Deny-all fecha essa porta por completo com o mínimo de SQL. `tests/rls.test.ts` falha se uma tabela nova não tiver RLS.
+**Alternativas consideradas:** Políticas por `condominioId` com `auth.uid()` — só fazem sentido se a app ler dados via supabase-js; fica para quando (e se) isso acontecer, numa nova migration.
+
+### 2026-12-19 — Estados continuam String (sem enums Postgres)
+
+**Decisão:** Manter colunas `String` + constantes tipadas em `lib/constants.ts`.
+**Razão:** Funciona igual em Postgres, zero alterações ao código; migrar para enums nativos é uma migration futura se trouxer valor.
+**Alternativas consideradas:** Enums Prisma nativos — adiado (mexe em tipos em todo o código).
+
+### 2026-12-19 — Supabase Auth com magic link via `token_hash`
+
+**Decisão:** Login por magic link do Supabase; o link aponta para `/auth/confirm?token_hash=…` (template de email editado no dashboard). O `User` da app é ligado ao utilizador do Supabase pelo email e criado na primeira entrada. O sign-in de dev só funciona com `DEV_AUTH_USER` **e** `NODE_ENV !== "production"`.
+**Razão:** O fluxo `token_hash` funciona com o link aberto noutro dispositivo (pedido no portátil, aberto no telemóvel); o PKCE por omissão não. Ligar por email evita uma coluna nova no schema. Antes, o sign-in de dev estava activo em qualquer ambiente — num deploy público qualquer pessoa entraria como qualquer email.
+**Alternativas consideradas:** Guardar o `auth.users.id` no `User` — desnecessário enquanto o email for o identificador; PKCE com template por omissão — falha entre dispositivos (continua suportado como fallback).
+
+### 2026-12-19 — Aceitar convite exige sessão com o email do convite
+
+**Decisão:** `/accept-invite/[token]` pede login (magic link) e só aceita se o email da sessão for o do convite.
+**Razão:** Antes, quem tivesse o link ficava logo com sessão como esse email, sem provar que o controla.
+**Alternativas consideradas:** Tratar o link do convite como prova de posse do email — descartado (links reencaminhados/partilhados).
+
 ## ❓ Open questions
 
 Colocar aqui questões em aberto que precisam de resposta do humano antes de avançar. Apagar quando resolvidas (mover para Decision log).
@@ -467,3 +497,40 @@ Cada sessão de Claude Code adiciona uma entrada aqui no fim. Formato:
 - `/tests/manual/checklist.md` com 22 itens.
 - Decidir se queremos manter sign-in dev como fallback ou apenas Supabase Auth em produção.
 
+### 2026-12-19 — Sessão 2 — Fase 10 (infra, parte código)
+
+**Feito:**
+- Review do merge do fix de CVE do Next (15.0.3 → 15.0.7): sem problemas.
+- Prisma: provider `postgresql` + `directUrl`. Nova migration inicial Postgres + migration `rls_bloquear_data_api` (RLS em todas as tabelas, deny-all, REVOKE a anon/authenticated).
+- Testes passam a correr contra Postgres: `tests/setup.ts` cria um schema isolado por ficheiro com `prisma migrate deploy` e apaga-o no fim. Corrigiu os 11 testes de workflow que estavam a falhar (o `DATABASE_URL` era definido depois de o singleton Prisma ser criado).
+- Novo `tests/rls.test.ts` (7 testes). Total: 29/29 verdes. Build, tsc e biome OK.
+- README e `.env.example` actualizados (pooler 6543 vs directa 5432).
+- Build na Vercel falhava (primeiro deploy do projecto): a Vercel instala com pnpm 10, que não corre o postinstall do `@prisma/client`. O script `build` passa a ser `prisma generate && next build`.
+
+**Não feito:**
+- Supabase Auth (magic link) em vez do sign-in dev.
+- Aplicar migrations num Supabase real (o projecto ainda não existe).
+
+**Bloqueios:**
+- Criação manual de Supabase (Frankfurt, plano Pro para backups), Resend + domínio, Vercel.
+
+**Próxima sessão:**
+- Supabase Auth: `@supabase/ssr`, magic link, ligar `User` ao utilizador do Supabase por email; manter sign-in dev só com `DEV_AUTH_USER`.
+- Quando o projecto Supabase existir: `pnpm prisma migrate deploy` e confirmar no Security Advisor que não há tabelas sem RLS.
+
+### 2026-12-19 — Sessão 2 (cont.) — Supabase Auth
+
+**Feito:**
+- `@supabase/ssr` + `@supabase/supabase-js`. `lib/supabase/server.ts` (só Auth), `lib/auth/mode.ts` (`isDevAuth`, `safeNext`, `supabaseConfig`).
+- `getSession()` mantém a interface: Supabase em produção, cookie dev só com `isDevAuth()`. `setSession` → `setDevSession`, que recusa fora de dev.
+- Middleware refresca a sessão Supabase e redirecciona para `/sign-in?next=…`.
+- `/sign-in` com magic link (ou formulário dev); `/auth/confirm` aceita `token_hash` e `code`.
+- `/accept-invite/[token]` exige sessão com o email do convite.
+- `tests/auth-mode.test.ts` (12 testes). Total 41/41. Smoke test no browser: login dev → criar condomínio → convidar → email errado bloqueado → aceitar. Confirmado que `next start` com `DEV_AUTH_USER=1` não mostra o login dev e ignora o cookie dev.
+- `tmp/` (log de emails em dev) adicionado ao `.gitignore`.
+
+**Não feito:**
+- Teste do magic link real (precisa do projecto Supabase).
+
+**Próxima sessão:**
+- Com o Supabase criado: `prisma migrate deploy`, templates Magic Link + Confirm signup (ver README), SMTP via Resend, variáveis na Vercel, e testar o magic link de ponta a ponta.
